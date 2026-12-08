@@ -12,6 +12,11 @@ protocol OggOpusRecorderDelegate: AnyObject {
   func oggOpusRecorder(_ recorder: OggOpusRecorder, didReceiveTranscription transcription: OggOpusTranscription)
   func oggOpusRecorder(_ recorder: OggOpusRecorder, didFailTranscriptionWithError error: Error)
   func oggOpusRecorderDidDetectAudioSessionInterruptionEnd(_ recorder: OggOpusRecorder)
+  func oggOpusRecorder(_ recorder: OggOpusRecorder, didMeasureLevel rms: Double)
+}
+
+extension OggOpusRecorderDelegate {
+  func oggOpusRecorder(_ recorder: OggOpusRecorder, didMeasureLevel rms: Double) {}
 }
 
 struct OggOpusTranscription {
@@ -84,6 +89,7 @@ final class OggOpusRecorder {
 
   var delegate: OggOpusRecorderDelegate?
   var transcriptionConfiguration: TranscriptionConfiguration?
+  var isLevelMeteringEnabled = false
 
   @Synchronized(value: false)
   private(set) var isRecording: Bool
@@ -102,6 +108,9 @@ final class OggOpusRecorder {
   private var numberOfEncodedSamples: UInt = 0
   private var duration: TimeInterval = 0
   private var stopAfterNumberOfPackets: Int?
+  private var levelSumOfSquares: Double = 0
+  private var levelSampleCount = 0
+  private let levelWindowsPerSecond: Int32 = 25
 
   private weak var timer: Timer?
 
@@ -154,6 +163,8 @@ final class OggOpusRecorder {
       do {
         self.duration = duration
         self.stopAfterNumberOfPackets = nil
+        self.levelSumOfSquares = 0
+        self.levelSampleCount = 0
         try self.startRecording()
         DispatchQueue.main.async {
           self.delegate?.oggOpusRecorderDidStartRecording(self)
@@ -468,6 +479,33 @@ extension OggOpusRecorder {
     }
   }
 
+  private func processLevel(with pcmData: Data) {
+    let numberOfSamples = pcmData.count / 2
+    guard numberOfSamples > 0, sampleRate > 0 else {
+      return
+    }
+    pcmData.withUnsafeBytes { (ptr: UnsafeRawBufferPointer) in
+      let samples = ptr.bindMemory(to: Int16.self)
+      for i in 0 ..< numberOfSamples {
+        let sample = Double(samples[i]) / 32768
+        levelSumOfSquares += sample * sample
+      }
+    }
+    levelSampleCount += numberOfSamples
+    guard levelSampleCount >= Int(sampleRate / levelWindowsPerSecond) else {
+      return
+    }
+    let rms = (levelSumOfSquares / Double(levelSampleCount)).squareRoot()
+    levelSumOfSquares = 0
+    levelSampleCount = 0
+    DispatchQueue.main.async {
+      guard self.isRecording else {
+        return
+      }
+      self.delegate?.oggOpusRecorder(self, didMeasureLevel: rms)
+    }
+  }
+
   private func makeWaveform() -> Data {
     let intensities = malloc(numberOfWaveformIntensities)!
     memset(intensities, 0, numberOfWaveformIntensities)
@@ -516,6 +554,9 @@ extension OggOpusRecorder {
       self.numberOfEncodedSamples += UInt(pcmData.count / 2)
       self.writer?.write(pcmData: pcmData)
       self.processWaveformSamples(with: pcmData)
+      if self.isLevelMeteringEnabled {
+        self.processLevel(with: pcmData)
+      }
       if #available(iOS 10.0, macOS 10.15, *) {
         do {
           try self.speechTranscriber?.appendPCMData(pcmData, sampleRate: self.sampleRate)

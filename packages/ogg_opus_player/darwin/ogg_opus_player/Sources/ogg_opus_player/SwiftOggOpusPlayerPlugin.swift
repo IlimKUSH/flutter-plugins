@@ -124,16 +124,19 @@ public class SwiftOggOpusPlayerPlugin: NSObject, FlutterPlugin {
     case "createRecorder":
       let path: String?
       let enableTranscription: Bool
+      let enableLevelMetering: Bool
       let transcriptionLocaleIdentifier: String?
       let transcriptionAddsPunctuation: Bool
       if let args = call.arguments as? [String: Any] {
         path = args["path"] as? String
         enableTranscription = args["enableTranscription"] as? Bool ?? false
+        enableLevelMetering = args["levelMetering"] as? Bool ?? false
         transcriptionLocaleIdentifier = args["transcriptionLocaleIdentifier"] as? String
         transcriptionAddsPunctuation = args["transcriptionAddsPunctuation"] as? Bool ?? true
       } else {
         path = call.arguments as? String
         enableTranscription = false
+        enableLevelMetering = false
         transcriptionLocaleIdentifier = nil
         transcriptionAddsPunctuation = true
       }
@@ -146,6 +149,7 @@ public class SwiftOggOpusPlayerPlugin: NSObject, FlutterPlugin {
       let recorder = OggOpusRecorder(path: path)
       let id = generatedPlayerId()
       recorder.delegate = PluginOggOpusRecorderDelegate(channel: channel, recorderId: id)
+      recorder.isLevelMeteringEnabled = enableLevelMetering
       if enableTranscription {
         if #available(iOS 10.0, macOS 10.15, *) {
           recorder.transcriptionConfiguration = OggOpusRecorder.TranscriptionConfiguration(
@@ -326,5 +330,12 @@ class PluginOggOpusRecorderDelegate: OggOpusRecorderDelegate {
   }
 
   func oggOpusRecorderDidDetectAudioSessionInterruptionEnd(_ recorder: OggOpusRecorder) {
+  }
+
+  func oggOpusRecorder(_ recorder: OggOpusRecorder, didMeasureLevel rms: Double) {
+    channel.invokeMethod("onRecorderLevel", arguments: [
+      "level": rms,
+      "recorderId": recorderId,
+    ], result: nil)
   }
 }

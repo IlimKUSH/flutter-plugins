@@ -105,6 +105,7 @@ class OggOpusPlayerPlugin : FlutterPlugin, MethodCallHandler {
                     result.error("INVALID_ARGUMENT", "createRecorder requires a path", null)
                     return
                 }
+                val levelMetering = (call.arguments as? Map<*, *>)?.get("levelMetering") as? Boolean ?: false
                 val id = generatePlayerId()
                 val recorder =
                     OpusAudioRecorder(context, File(path), object : OpusAudioRecorder.Callback {
@@ -126,7 +127,16 @@ class OggOpusPlayerPlugin : FlutterPlugin, MethodCallHandler {
                                 )
                             )
                         }
-                    })
+
+                        override fun onLevel(rms: Double) {
+                            channel.invokeMethod(
+                                "onRecorderLevel", mapOf(
+                                    "recorderId" to id,
+                                    "level" to rms,
+                                )
+                            )
+                        }
+                    }, levelMetering)
                 recorders[id] = recorder
                 result.success(id)
             }

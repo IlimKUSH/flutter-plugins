@@ -10,11 +10,13 @@ import android.os.Looper
 import android.telephony.PhoneStateListener
 import android.telephony.TelephonyManager
 import java.io.File
+import kotlin.math.sqrt
 
 class OpusAudioRecorder constructor(
     ctx: Context,
     private val recordingAudioFile: File,
-    private val callback: Callback? = null
+    private val callback: Callback? = null,
+    private val levelMeteringEnabled: Boolean = false
 ) {
     companion object {
         private const val SAMPLE_RATE = 16000
@@ -25,6 +27,7 @@ class OpusAudioRecorder constructor(
         const val STATE_RECORDING = 2
 
         private const val MAX_RECORD_DURATION = 60000
+        private const val LEVEL_WINDOW_SAMPLES = SAMPLE_RATE / 25
 
         var state: Int = STATE_NOT_INIT
 
@@ -51,6 +54,9 @@ class OpusAudioRecorder constructor(
     private var recordTimeCount = 0L
     private var sendAfterDone = false
     private var callStop = false
+    private var levelSumOfSquares = 0.0
+    private var levelSampleCount = 0
+    private val mainHandler = Handler(Looper.getMainLooper())
 
 
     private val recordQueue: DispatchQueue by lazy {
@@ -87,6 +93,9 @@ class OpusAudioRecorder constructor(
                 val shortArray = ShortArray(recordBufferSize)
                 val len = audioRecord.read(shortArray, 0, shortArray.size)
                 if (len > 0 && !callStop) {
+                    if (levelMeteringEnabled) {
+                        measureLevel(shortArray, len)
+                    }
                     var sum = 0
                     try {
                         val newSamplesCount = samplesCount + len / 2
@@ -175,6 +184,8 @@ class OpusAudioRecorder constructor(
             callStop = false
             samplesCount = 0
             recordTimeCount = 0
+            levelSumOfSquares = 0.0
+            levelSampleCount = 0
             audioRecord?.startRecording()
 
             if (audioRecord != null && audioRecord!!.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
@@ -260,6 +271,21 @@ class OpusAudioRecorder constructor(
         }
     }
 
+    private fun measureLevel(samples: ShortArray, len: Int) {
+        for (i in 0 until len) {
+            val sample = samples[i] / 32768.0
+            levelSumOfSquares += sample * sample
+        }
+        levelSampleCount += len
+        if (levelSampleCount < LEVEL_WINDOW_SAMPLES) return
+        val rms = sqrt(levelSumOfSquares / levelSampleCount)
+        levelSumOfSquares = 0.0
+        levelSampleCount = 0
+        mainHandler.post {
+            if (!callStop) callback?.onLevel(rms)
+        }
+    }
+
     private external fun startRecord(path: String): Int
     private external fun writeFrame(frame: ShortArray, len: Int): Int
     private external fun stopRecord()
@@ -268,5 +294,6 @@ class OpusAudioRecorder constructor(
     interface Callback {
         fun onCancel()
         fun sendAudio(file: File, duration: Long, waveForm: ByteArray)
+        fun onLevel(rms: Double) {}
     }
 }

@@ -28,6 +28,18 @@ void main() {
     await reply.future;
   }
 
+  Future<void> sendRecorderLevel(int id, double level) async {
+    final reply = Completer<ByteData?>();
+    messenger.handlePlatformMessage(
+      channel.name,
+      codec.encodeMethodCall(
+        MethodCall('onRecorderLevel', {'recorderId': id, 'level': level}),
+      ),
+      reply.complete,
+    );
+    await reply.future;
+  }
+
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
   test(
@@ -72,4 +84,67 @@ void main() {
       expect(calls.skip(1).map((call) => call.arguments), [1, 1, 1]);
     },
   );
+
+  test(
+    'recorder with level metering forwards smoothed levels and closes them '
+    'when recording finishes',
+    () async {
+      final created = <Object?>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'createRecorder':
+            created.add(call.arguments);
+            return 7;
+          case 'stopRecord':
+            await sendRecorderFinished(call.arguments as int);
+            return null;
+        }
+        return null;
+      });
+
+      final recorder = OggOpusRecorderPluginImpl(
+        '/tmp/levels.ogg',
+        enableTranscription: false,
+        transcriptionAddsPunctuation: true,
+        enableLevelMetering: true,
+      );
+      final levels = <double>[];
+      final done = Completer<void>();
+      recorder.levels.listen(levels.add, onDone: done.complete);
+
+      await recorder.start();
+      await sendRecorderLevel(7, 1.0);
+      await sendRecorderLevel(7, 0.0);
+      await recorder.stop();
+      await done.future;
+      recorder.dispose();
+
+      expect(created.single, containsPair('levelMetering', true));
+      expect(levels, hasLength(2));
+      expect(levels.first, closeTo(0.6, 1e-9));
+      expect(levels.last, lessThan(levels.first));
+    },
+  );
+
+  test('recorder without level metering does not request it', () async {
+    final created = <Object?>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'createRecorder') {
+        created.add(call.arguments);
+        return 8;
+      }
+      return null;
+    });
+
+    final recorder = OggOpusRecorderPluginImpl(
+      '/tmp/plain.ogg',
+      enableTranscription: false,
+      transcriptionAddsPunctuation: true,
+    );
+    await recorder.start();
+    recorder.dispose();
+
+    expect(created.single, isNot(contains('levelMetering')));
+    expect(await recorder.levels.isEmpty, isTrue);
+  });
 }

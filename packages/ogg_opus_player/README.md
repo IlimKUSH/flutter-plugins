@@ -74,6 +74,14 @@ final subscription = recorder.transcriptions.listen((transcription) {
 recorder.start();
 ```
 
+For a live input level (0..1, about 25 Hz) on Android, iOS and macOS, opt in with `enableLevelMetering`:
+
+```dart
+final recorder = OggOpusRecorder('file_path.ogg', enableLevelMetering: true);
+recorder.levels.listen((level) => print(level));
+recorder.start();
+```
+
 On macOS, requesting speech recognition permission from Flutter tooling or VS Code can crash before Dart
 receives an error. Start the app from Xcode when granting speech recognition permission for the first time.
 

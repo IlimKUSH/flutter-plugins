@@ -109,6 +109,7 @@ abstract class OggOpusRecorder {
     bool enableTranscription = false,
     String? transcriptionLocaleIdentifier,
     bool transcriptionAddsPunctuation = true,
+    bool enableLevelMetering = false,
   }) {
     if (Platform.isLinux || Platform.isWindows) {
       if (enableTranscription) {
@@ -126,6 +127,7 @@ abstract class OggOpusRecorder {
         enableTranscription: enableTranscription,
         transcriptionLocaleIdentifier: transcriptionLocaleIdentifier,
         transcriptionAddsPunctuation: transcriptionAddsPunctuation,
+        enableLevelMetering: enableLevelMetering,
       );
     }
     throw UnsupportedError('Platform not supported');
@@ -146,4 +148,10 @@ abstract class OggOpusRecorder {
   Future<double> duration();
 
   Stream<OggOpusTranscription> get transcriptions;
+
+  /// Live input level while recording, normalized to 0..1 and smoothed.
+  /// Emits only when created with `enableLevelMetering: true` on Android,
+  /// iOS and macOS; closes when recording finishes or the recorder is
+  /// disposed. Other platforms return an empty stream.
+  Stream<double> get levels => const Stream<double>.empty();
 }

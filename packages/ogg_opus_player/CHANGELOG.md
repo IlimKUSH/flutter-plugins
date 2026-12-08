@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* [Android/iOS/macOS] add opt-in `OggOpusRecorder.levels` live input level stream (`enableLevelMetering`).
+
 ## 0.8.1
 
 * [iOS/macOS] add Swift Package Manager support [#496](https://github.com/MixinNetwork/flutter-plugins/pull/496).

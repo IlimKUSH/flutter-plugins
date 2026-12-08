@@ -7,6 +7,7 @@ import 'package:system_clock/system_clock.dart';
 
 import 'player.dart';
 import 'player_state.dart';
+import 'recorder_level_meter.dart';
 
 PlayerState _convertFromRawValue(int state) {
   switch (state) {
@@ -87,6 +88,17 @@ Future<dynamic> _handleMethodCall(MethodCall call) async {
       final duration = call.arguments['duration'] as int;
       final waveform = (call.arguments['waveform'] as List).cast<int>();
       recorder.onFinished(duration, waveform);
+      break;
+    case "onRecorderLevel":
+      final recorderId = call.arguments['recorderId'] as int;
+      final recorder = _recorders[recorderId];
+      if (recorder == null) {
+        return;
+      }
+      final rms = (call.arguments['level'] as num?)?.toDouble();
+      if (rms != null) {
+        recorder.onLevel(rms);
+      }
       break;
     case "onRecorderTranscription":
       final recorderId = call.arguments['recorderId'] as int;
@@ -267,6 +279,7 @@ class OggOpusRecorderPluginImpl extends OggOpusRecorder {
     required this.enableTranscription,
     this.transcriptionLocaleIdentifier,
     required this.transcriptionAddsPunctuation,
+    this.enableLevelMetering = false,
   }) : super.create() {
     _initChannelIfNeeded();
     scheduleMicrotask(() async {
@@ -276,6 +289,7 @@ class OggOpusRecorderPluginImpl extends OggOpusRecorder {
           'enableTranscription': enableTranscription,
           'transcriptionLocaleIdentifier': transcriptionLocaleIdentifier,
           'transcriptionAddsPunctuation': transcriptionAddsPunctuation,
+          if (enableLevelMetering) 'levelMetering': true,
         });
         _recorders[_id] = this;
       } catch (e) {
@@ -289,6 +303,7 @@ class OggOpusRecorderPluginImpl extends OggOpusRecorder {
   final bool enableTranscription;
   final String? transcriptionLocaleIdentifier;
   final bool transcriptionAddsPunctuation;
+  final bool enableLevelMetering;
   int _id = -1;
 
   double? _duration;
@@ -299,6 +314,8 @@ class OggOpusRecorderPluginImpl extends OggOpusRecorder {
   final _stopCompleter = Completer<void>();
   final _transcriptionController =
       StreamController<OggOpusTranscription>.broadcast();
+  final _levelController = StreamController<double>.broadcast();
+  final _levelMeter = OggOpusLevelMeter();
 
   @override
   Future<void> start() async {
@@ -323,6 +340,7 @@ class OggOpusRecorderPluginImpl extends OggOpusRecorder {
   void dispose() {
     _channel.invokeMethod("destroyRecorder", _id);
     _transcriptionController.close();
+    _closeLevels();
   }
 
   @override
@@ -339,14 +357,31 @@ class OggOpusRecorderPluginImpl extends OggOpusRecorder {
   Stream<OggOpusTranscription> get transcriptions =>
       _transcriptionController.stream;
 
+  @override
+  Stream<double> get levels => _levelController.stream;
+
   void onCanceled(int reason) {
+    _closeLevels();
     _stopCompleter.complete();
   }
 
   void onFinished(int duration, List<int> waveform) {
     _duration = duration / 1000;
     _waveformData = waveform;
+    _closeLevels();
     _stopCompleter.complete();
+  }
+
+  void onLevel(double rms) {
+    if (!_levelController.isClosed) {
+      _levelController.add(_levelMeter.add(rms));
+    }
+  }
+
+  void _closeLevels() {
+    if (!_levelController.isClosed) {
+      _levelController.close();
+    }
   }
 
   void onTranscription(OggOpusTranscription transcription) {
